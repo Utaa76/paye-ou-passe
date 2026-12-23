@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>Paye ou passe</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23ffffff'/><path d='M0 12h12l4 12 4-12h12' fill='none' stroke='%2317130a' stroke-width='4'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a class="name" href="#/">Paye ou passe</a>
+  <nav aria-label="Écrans"><a href="#/">Rejouer</a><a href="#/jeu">Mon jeu</a><a href="#/ranges">Mes ranges</a><a href="#/coups">Mes coups</a><a href="#/compte" id="account" hidden>Compte</a></nav>
+  <div id="formats" class="seg" role="group" aria-label="Format"></div>
+  <a class="btn add" href="#/import">Importer</a>
+</header>
+<main id="app" tabindex="-1"></main>
+<dialog id="hand" aria-label="Coup joué"></dialog>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>
