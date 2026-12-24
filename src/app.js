@@ -47,10 +47,10 @@ function work() {
   const f = cur.focus?.key === key ? cur.focus : null, t = f && transfer(ds, key, f.since), v = t && verdict(t, key), c = COPY[key];
   const m = measure(cur.done[key] ? ds.filter(d => d.ts > cur.done[key]) : ds, key);
   // `soft` : quelques coups ratés, pas une habitude prouvée. Pendant le travail, c'est l'état de départ qui compte.
-  const base = t ? t.before : m, late = t && base.status !== 'leak' && !/down|holds/.test(t.verdict);
+  const base = t ? t.before : m, known = base.status === 'leak' || !!f?.proven, late = t && !known && !/down|holds/.test(t.verdict);
   // Partie de quelques coups, l'erreur est maintenant prouvée : elle reprend son titre, son compte et son coût.
-  const proven = late ? [m, t.after].find(x => x.status === 'leak') : null, soft = !proven && base.status !== 'leak' && base.errors > 0 && !priced(key), name = soft ? few(m.errors ? m : base) : c.title;
-  return { dg, key, c, m: proven || m, soft, name, proven, recent: !!proven && proven !== m, since: f?.since, down: /down|holds/.test(t?.verdict), title: v && !proven ? v[0] : name, text: proven ? `${proven === m ? '' : 'Depuis le début du travail : '}${c.count(proven)} Au départ, c'étaient quelques coups ; il y a maintenant assez de cas pour que ce soit net.` : v ? `${name}. ${v[1]}` : soft ? `${m.errors} sur ${m.n} cas jugés.${m.cost > 0 ? ` Prix estimé : ${nf(m.cost)} blinde${m.cost >= 2 ? 's' : ''}.` : ''} C'est trop peu pour parler d'une habitude, mais assez pour ${m.errors > 1 ? 'les' : 'le'} retravailler.` : c.count(m),
+  const proven = late ? [m, t.after].find(x => x.status === 'leak') : null, soft = !proven && !known && base.errors > 0 && !priced(key), name = soft ? few(m.errors ? m : base) : c.title;
+  return { dg, key, c, m: proven || m, soft, name, proven, recent: !!proven && proven !== m, since: f?.since, down: /down|holds/.test(t?.verdict), title: v && !proven ? v[0] : name, text: proven ? `${proven === m ? '' : 'Depuis le début du travail : '}${c.count(proven)} Au départ, c'étaient quelques coups ; il y a maintenant assez de cas pour que ce soit net.` : v ? `${name}. ${v[1]}` : soft ? `${m.errors} sur ${m.n} cas jugés.${m.cost > 0 ? ` Prix estimé : ${nf(m.cost)} blinde${m.cost >= 2 ? 's' : ''}.` : ''} Ce n'est pas assez net pour parler d'une habitude, mais assez pour ${m.errors > 1 ? 'les' : 'le'} retravailler.` : c.count(m),
     series: f ? cur.series.filter(s => s.key === key && s.at >= f.at) : [], others: dg.leaks.filter(l => l.key !== key) };
 }
 
@@ -64,7 +64,7 @@ function verdict(t, key) {
   }
   const nums = key === 'allinCall' ? `${val(b)} de chances en moyenne avant, ${val(a)} depuis.` : key === 'riverCall' ? `${val(b)} de paiements gagnants avant, ${val(a)} depuis.` : `${val(b)} d'erreurs avant, ${val(a)} depuis.`;
   if (t.verdict === 'down') return ['Ça se voit à la table', nums];
-  if (t.verdict === 'holds') return ['Ça tient à la table', `${a.n - a.errors} bonnes décisions sur ${a.n} depuis le début du travail. Au départ, il y avait trop peu de cas pour mesurer un progrès.`];
+  if (t.verdict === 'holds') return ['Ça tient à la table', `${a.n - a.errors} bonnes décisions sur ${a.n} depuis le début du travail. Les mains d'avant ne suffisent pas à mesurer un progrès.`];
   if (t.verdict === 'maybe') return ['Mieux pour l\'instant, à confirmer', `${nums} Ça peut encore être le hasard : il faut plus de mains pour en être sûr.`];
   if (t.verdict === 'up') return [priced(key) ? 'Ces paiements perdent plus souvent qu\'avant' : 'L\'erreur revient plus souvent qu\'avant', `${nums} Ça se rattrape : refais une série sur les cas nets avant ta prochaine session.`];
   if (t.verdict === 'worse') return ['Moins bien pour l\'instant, à confirmer', `${nums} Ça peut être le hasard : il faut plus de mains pour le savoir.`];
@@ -171,7 +171,7 @@ function gameView() {
   if (!hands.length) return importView(true);
   const w = work(), n = f => hands.filter(h => fmtOf(h) === f).length, sat = hands.filter(h => h.sat && fmtOf(h) === state.fmt).length;
   const good = `<section class="panel"><h2>Ce qui tient</h2><ul>${w.dg.fine.map(m => `<li>${COPY[m.key].ok(m)}</li>`).join('') || '<li>Tes mains n\'ont pas encore prouvé de point fort. Il s\'affichera ici dès que ce sera net.</li>'}</ul></section>`;
-  const later = `<section class="panel"><h2>Plus tard</h2><ul>${(w.others || []).map(o => `<li>${COPY[o.key].title}. <button class="plain" data-focus="${o.key}">Commencer par celle-ci</button></li>`).join('')}${w.dg.early.filter(e => e.key !== w.key).map(e => { const hint = w.dg.hints.includes(e); return `<li class="quiet">${EARLY[e.key]} : ${hint ? `${e.errors} coup${e.errors > 1 ? 's' : ''} à revoir sur ${e.n} cas, trop peu pour parler d'une habitude` : e.n < need(e.key) ? `${e.n} cas vu${e.n > 1 ? 's' : ''}, il en faut au moins ${need(e.key)}` : `rien de net sur ${e.n} cas, ni erreur ni point fort`}.${hint ? ` <button class="plain" data-focus="${e.key}">Travailler ${e.errors > 1 ? 'ces coups' : 'ce coup'}</button>` : ''}</li>`; }).join('') || (w.others?.length ? '' : '<li class="quiet">Rien en attente.</li>')}</ul></section>`;
+  const later = `<section class="panel"><h2>Plus tard</h2><ul>${(w.others || []).map(o => `<li>${COPY[o.key].title}. <button class="plain" data-focus="${o.key}">Commencer par celle-ci</button></li>`).join('')}${w.dg.early.filter(e => e.key !== w.key).map(e => { const hint = w.dg.hints.includes(e); return `<li class="quiet">${EARLY[e.key]} : ${hint ? `${e.errors} coup${e.errors > 1 ? 's' : ''} à revoir sur ${e.n} cas, pas assez net pour parler d'une habitude` : e.n < need(e.key) ? `${e.n} cas vu${e.n > 1 ? 's' : ''}, il en faut au moins ${need(e.key)}` : `rien de net sur ${e.n} cas, ni erreur ni point fort`}.${hint ? ` <button class="plain" data-focus="${e.key}">Travailler ${e.errors > 1 ? 'ces coups' : 'ce coup'}</button>` : ''}</li>`; }).join('') || (w.others?.length ? '' : '<li class="quiet">Rien en attente.</li>')}</ul></section>`;
   const modes = state.fmt !== 'expresso' || !FULL ? '' : `<div class="panels">${[[true, 'À trois'], [false, 'En tête-à-tête']].map(([t, name]) => { const xs = ds.filter(d => d.three === t), bad = xs.filter(d => d.leak), l = w.dg.leaks.find(l => l.key.endsWith('3') === t && !priced(l.key)); return `<section class="panel"><h2>${name}</h2><p>${nf(xs.length)} décisions jugées, ${bad.length} à revoir. Coût estimé : ${nf(bad.reduce((s, d) => s + d.cost, 0))} blindes.</p><p>${l ? `${COPY[l.key].title}.` : 'Aucune erreur assez fréquente pour être sûre.'}</p></section>`; }).join('')}</div>`;
   const foot = `${sat ? `<p class="quiet foot">${nf(sat)} mains de tournoi qualificatif ne sont pas jugées : seul un ticket s\'y gagne, les bons choix y sont différents.</p>` : ''}${demo ? demoNote() : ''}`, lock = lockedNote();
   if (!w.key) { say(`<div class="wrap"><h1>${closed() ? 'Rien à signaler dans ce qui est ouvert' : 'Rien à corriger pour l\'instant'}</h1><p class="lead">${coverage()}</p>${modes}<div class="panels">${good}${later}</div>${lock}${foot}</div>`); return; }
@@ -280,7 +280,9 @@ function startSeries() {
   const { key } = current();
   if (!key || !ds.length) { location.hash = '#/'; return; }
   // Erreur prouvée depuis le début du travail : le suivi repart d'ici, avec un vrai point de départ.
-  if (cur.focus?.key !== key || work().proven) { cur.focus = { key, since: lastTs(), at: Date.now() }; save(); }
+  // `proven` : une erreur annoncée comme nette ne redevient pas « quelques coups » parce qu'on se met au travail.
+  const proven = !!work().proven;
+  if (cur.focus?.key !== key || proven) { cur.focus = { key, since: lastTs(), at: Date.now(), ...(proven && { proven }) }; save(); }
   run = { key, results: [], asked: new Set(), said: { play: 0, fold: 0 } }; ask();
 }
 function ask() {

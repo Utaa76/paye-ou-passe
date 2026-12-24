@@ -14,7 +14,7 @@ export function cleanState(s, keys) {
   for (const [f, b] of Object.entries(s.by)) if (FMT.test(f) && obj(b)) by[f] = {
     at: ok(b.at) ? b.at : top,
     style: style(b.style) || (f === 'cash' ? style(s.style) : null), // avant la 0.2.0, un seul style pour tous les formats
-    focus: obj(b.focus) && keys.includes(b.focus.key) && ok(b.focus.since) && ok(b.focus.at) ? { key: b.focus.key, since: b.focus.since, at: b.focus.at } : null,
+    focus: obj(b.focus) && keys.includes(b.focus.key) && ok(b.focus.since) && ok(b.focus.at) ? { key: b.focus.key, since: b.focus.since, at: b.focus.at, ...(b.focus.proven === true && { proven: true }) } : null,
     done: Object.fromEntries(Object.entries(obj(b.done) ? b.done : {}).filter(([k, t]) => keys.includes(k) && ok(t))),
     series: (Array.isArray(b.series) ? b.series : []).filter(x => obj(x) && keys.includes(x.key) && ok(x.at) && ok(x.good)).map(({ key, at, good }) => ({ key, at, good })) };
   return { at: top, fmt: FMT.test(s.fmt) ? s.fmt : 'cash', by };
