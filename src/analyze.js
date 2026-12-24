@@ -30,7 +30,8 @@ export const PRICED = ['riverCall', 'allinCall'];
 /** Cette erreur peut-elle être jugée avec les tables reçues ? */
 export const isOpen = key => PRICED.includes(key) || Object.keys(CHARTS[LEAKS[key].chart]).length > 0;
 export const TOLERANCE = 0.08; // en dessous, on n'en parle pas
-const MIN_ERRORS = 6, MIN_RIVER = 15, Z = 1.645, PROOF = 2;
+export const MIN_CASES = 20, MIN_RIVER = 15;
+const MIN_ERRORS = 6, Z = 1.645, PROOF = 2;
 
 /** Décisions d'une main. Une décision peut compter pour plusieurs familles (`fams`), mais n'a qu'une erreur (`leak`). */
 export function decisions(h) {
@@ -240,7 +241,7 @@ export function measure(ds, key) {
   }
   const errors = mine.filter(d => d.leak === key).length, [lo, hi] = wilson(errors, n);
   return { key, n, errors, rate: errors / (n || 1), cost: mine.reduce((s, d) => s + (d.leak === key ? d.cost : 0), 0),
-    status: errors >= MIN_ERRORS && lo > TOLERANCE ? 'leak' : hi < TOLERANCE * 2 && n >= 20 ? 'fine' : 'early' };
+    status: errors >= MIN_ERRORS && lo > TOLERANCE ? 'leak' : hi < TOLERANCE * 2 && n >= MIN_CASES ? 'fine' : 'early' };
 }
 
 /** `since` : { famille: date } pour les erreurs déjà travaillées, jugées seulement sur les mains suivantes. */
@@ -250,6 +251,8 @@ export function diagnose(ds, since = {}, format = 'cash') {
     leaks: all.filter(m => m.status === 'leak').sort((a, b) => b.cost - a.cost),
     fine: all.filter(m => m.status === 'fine'),
     early: all.filter(m => m.status === 'early'),
+    // Des coups ratés, trop peu nombreux pour parler d'une habitude. Un paiement perdu n'en est pas un.
+    hints: all.filter(m => m.status === 'early' && m.errors > 0 && !PRICED.includes(m.key)).sort((a, b) => b.errors - a.errors || b.cost - a.cost),
   };
 }
 
@@ -264,9 +267,14 @@ export function transfer(ds, key, since) {
     const was = before.rate - before.need, now = after.rate - after.need, best = was + Z * before.spread, worst = was - Z * before.spread;
     if (after.n >= MIN_RIVER) verdict = now - PROOF * after.spread > best && now >= 0 && after.cost === 0 ? 'down'
       : now + PROOF * after.spread < worst ? 'up' : now > best ? 'maybe' : now < worst ? 'worse' : 'same';
-  } else if (after.n >= 20) {
+  } else if (after.n >= MIN_CASES) {
     const [best, worst] = wilson(before.errors, before.n), [lo, hi] = wilson(after.errors, after.n, PROOF);
     verdict = hi < best ? 'down' : lo > worst ? 'up' : after.rate < best ? 'maybe' : after.rate > worst ? 'worse' : 'same';
+    // Parti de quelques coups : trop peu pour mesurer un progrès ou un recul. On ne juge alors que les mains d'après.
+    if (before.status !== 'leak') {
+      if (before.n < MIN_CASES) verdict = { down: 'maybe', up: 'worse' }[verdict] || verdict;
+      if (verdict !== 'down' && after.status === 'fine') verdict = 'holds';
+    }
   }
   return { before, after, verdict };
 }

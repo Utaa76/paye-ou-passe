@@ -1,6 +1,6 @@
 # Paye ou passe
 
-Version d'essai 0.3.3. Donne tes parties de poker après coup : l'app trouve l'erreur qui te coûte le plus et te la fait travailler.
+Version d'essai 0.3.5. Donne tes parties de poker après coup : l'app trouve l'erreur qui te coûte le plus et te la fait travailler.
 
 - À utiliser après la partie, logiciel de poker fermé, avec tes propres mains.
 - Tes mains restent dans ton navigateur.

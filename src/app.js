@@ -1,6 +1,6 @@
 import { parseFile } from './parse.js';
 import { DECK_MAX, bindDeck, deckHTML } from './deck.js';
-import { FAMILIES, PRICED, analyzeAll, diagnose, isOpen, measure, openSpot, styleOf, transfer } from './analyze.js';
+import { FAMILIES, MIN_CASES, MIN_RIVER, PRICED, analyzeAll, diagnose, isOpen, measure, openSpot, styleOf, transfer } from './analyze.js';
 import { CHARTS, FULL, HANDS, PLACES, clarity, gain, grade, handClass, personal, scene, share, styled } from './ranges.js';
 import { MODES, SEAT_NAME, modesOf, pickScene, shortSeat } from './scenarios.js';
 import { HAND_FILTERS, filterHands, nextMove, pickMove, replayView, startReplay } from './replayview.js';
@@ -38,25 +38,33 @@ function paint() {
 function current() {
   const dg = diagnose(ds, cur.done, state.fmt);
   // Une erreur travaillée pendant l'essai se met en attente si ses tables ne sont plus ouvertes.
-  return { dg, key: cur.focus && isOpen(cur.focus.key) ? cur.focus.key : dg.leaks[0]?.key };
+  // Sans erreur prouvée, on propose les coups ratés déjà vus, sans parler d'habitude.
+  return { dg, key: cur.focus && isOpen(cur.focus.key) ? cur.focus.key : (dg.leaks[0] || dg.hints[0])?.key };
 }
 /** Tout ce qu'on sait dire de l'erreur en cours. */
 function work() {
   const { dg, key } = current(); if (!key) return { dg };
   const f = cur.focus?.key === key ? cur.focus : null, t = f && transfer(ds, key, f.since), v = t && verdict(t, key), c = COPY[key];
   const m = measure(cur.done[key] ? ds.filter(d => d.ts > cur.done[key]) : ds, key);
-  return { dg, key, c, m, since: f?.since, down: t?.verdict === 'down', title: v ? v[0] : c.title, text: v ? `${c.title}. ${v[1]}` : c.count(m),
+  // `soft` : quelques coups ratés, pas une habitude prouvée. Pendant le travail, c'est l'état de départ qui compte.
+  const base = t ? t.before : m, late = t && base.status !== 'leak' && !/down|holds/.test(t.verdict);
+  // Partie de quelques coups, l'erreur est maintenant prouvée : elle reprend son titre, son compte et son coût.
+  const proven = late ? [m, t.after].find(x => x.status === 'leak') : null, soft = !proven && base.status !== 'leak' && base.errors > 0 && !priced(key), name = soft ? few(m.errors ? m : base) : c.title;
+  return { dg, key, c, m: proven || m, soft, name, proven, recent: !!proven && proven !== m, since: f?.since, down: /down|holds/.test(t?.verdict), title: v && !proven ? v[0] : name, text: proven ? `${proven === m ? '' : 'Depuis le début du travail : '}${c.count(proven)} Au départ, c'étaient quelques coups ; il y a maintenant assez de cas pour que ce soit net.` : v ? `${name}. ${v[1]}` : soft ? `${m.errors} sur ${m.n} cas jugés.${m.cost > 0 ? ` Prix estimé : ${nf(m.cost)} blinde${m.cost >= 2 ? 's' : ''}.` : ''} C'est trop peu pour parler d'une habitude, mais assez pour ${m.errors > 1 ? 'les' : 'le'} retravailler.` : c.count(m),
     series: f ? cur.series.filter(s => s.key === key && s.at >= f.at) : [], others: dg.leaks.filter(l => l.key !== key) };
 }
 
+const few = m => `${m.errors} coup${m.errors > 1 ? 's' : ''} à revoir : ${EARLY[m.key][0].toLowerCase()}${EARLY[m.key].slice(1)}`;
+const need = key => priced(key) ? MIN_RIVER : MIN_CASES;
 function verdict(t, key) {
   const a = t.after, b = t.before, val = m => pct(m.rate);
   if (!a.n || t.verdict === 'early') {
-    const left = Math.max(1, (priced(key) ? 15 : 20) - a.n);
-    return ['Le travail est lancé', `Encore ${left} occasion${left > 1 ? 's' : ''} de ce type à la table et on pourra dire si ça change. Joue normalement, puis réimporte.`];
+    const left = Math.max(1, need(key) - a.n);
+    return ['Le travail est lancé', `Encore ${left} occasion${left > 1 ? 's' : ''} de ce type à la table et on ${b.status === 'leak' ? 'pourra dire si ça change' : 'aura une première indication'}. Joue normalement, puis réimporte.`];
   }
   const nums = key === 'allinCall' ? `${val(b)} de chances en moyenne avant, ${val(a)} depuis.` : key === 'riverCall' ? `${val(b)} de paiements gagnants avant, ${val(a)} depuis.` : `${val(b)} d'erreurs avant, ${val(a)} depuis.`;
   if (t.verdict === 'down') return ['Ça se voit à la table', nums];
+  if (t.verdict === 'holds') return ['Ça tient à la table', `${a.n - a.errors} bonnes décisions sur ${a.n} depuis le début du travail. Au départ, il y avait trop peu de cas pour mesurer un progrès.`];
   if (t.verdict === 'maybe') return ['Mieux pour l\'instant, à confirmer', `${nums} Ça peut encore être le hasard : il faut plus de mains pour en être sûr.`];
   if (t.verdict === 'up') return [priced(key) ? 'Ces paiements perdent plus souvent qu\'avant' : 'L\'erreur revient plus souvent qu\'avant', `${nums} Ça se rattrape : refais une série sur les cas nets avant ta prochaine session.`];
   if (t.verdict === 'worse') return ['Moins bien pour l\'instant, à confirmer', `${nums} Ça peut être le hasard : il faut plus de mains pour le savoir.`];
@@ -69,7 +77,7 @@ function replay() {
   if (!hands.length) return importView(true);
   const { key } = current(), pool = key ? ds.filter(d => isDip(d, key) && d.g !== 'edge').reverse() : [];
   if (!pool.length) {
-    say(`<div class="wrap hero"><section><h1>${key ? 'Pas de coup à rejouer ici' : closed() ? 'Rien à signaler dans ce qui est ouvert' : 'Rien à corriger pour l\'instant'}</h1><p class="lead">${ds.length ? 'Aucune erreur ne revient assez souvent pour qu\'on t\'en parle. Ce n\'est pas un sans-faute : on ne veut pas t\'accuser sur dix mains.' : 'Aucune main à juger dans ce format.'}</p><div class="acts"><a class="btn main" href="#/import">Ajouter des parties</a><a class="btn" href="#/ranges">Voir mes ranges</a></div></section></div><div class="wrap">${lockedNote()}</div>`);
+    say(`<div class="wrap hero"><section><h1>${key ? 'Pas de coup à rejouer ici' : closed() ? 'Rien à signaler dans ce qui est ouvert' : 'Rien à corriger pour l\'instant'}</h1><p class="lead">${key ? 'La bonne réponse de ces coups n\'est pas assez tranchée pour en faire une question. Tu peux les relire un par un.' : ds.length ? 'Aucun coup raté parmi ceux que le calcul sait juger. ' + coverage() : 'Aucune main à juger dans ce format.'}</p><div class="acts">${key ? '<a class="btn main" href="#/coups">Revoir mes coups</a>' : ''}<a class="btn${key ? '' : ' main'}" href="#/import">Ajouter des parties</a><a class="btn" href="#/ranges">Voir mes ranges</a></div></section></div><div class="wrap">${lockedNote()}</div>`);
     return;
   }
   run = { key, solo: true, pool, at: 0 }; soloSpot();
@@ -158,21 +166,22 @@ const buttons = (s, done) => `<div class="answers">${(s.kind === 'price' ? s.opt
 /** Ce que l'offre gratuite ne juge pas dans le format affiché. */
 const closed = () => FAMILIES[state.fmt].some(k => !isOpen(k));
 const lockedNote = () => closed() ? `<div class="panels one">${locked(state.fmt === 'expresso' ? 'À trois et relances' : 'Avant le flop')}</div>` : '';
+const coverage = () => { const n = hands.filter(h => fmtOf(h) === state.fmt).length; return `${nf(ds.length)} décision${ds.length > 1 ? 's' : ''} jugée${ds.length > 1 ? 's' : ''} sur tes ${nf(n)} mains de ce format. Les autres ne comptent pas : passer une mauvaise main ne prouve rien, et certains choix ne sont pas calculés.`; };
 function gameView() {
   if (!hands.length) return importView(true);
   const w = work(), n = f => hands.filter(h => fmtOf(h) === f).length, sat = hands.filter(h => h.sat && fmtOf(h) === state.fmt).length;
   const good = `<section class="panel"><h2>Ce qui tient</h2><ul>${w.dg.fine.map(m => `<li>${COPY[m.key].ok(m)}</li>`).join('') || '<li>Tes mains n\'ont pas encore prouvé de point fort. Il s\'affichera ici dès que ce sera net.</li>'}</ul></section>`;
-  const later = `<section class="panel"><h2>Plus tard</h2><ul>${(w.others || []).map(o => `<li>${COPY[o.key].title}. <button class="plain" data-focus="${o.key}">Commencer par celle-ci</button></li>`).join('')}${w.dg.early.map(e => `<li class="quiet">${EARLY[e.key]} : ${e.n < (priced(e.key) ? 15 : 20) ? `trop tôt pour juger, ${e.n} cas vus` : `rien de net sur ${e.n} cas, ni erreur ni point fort`}.</li>`).join('') || (w.others?.length ? '' : '<li class="quiet">Rien en attente.</li>')}</ul></section>`;
+  const later = `<section class="panel"><h2>Plus tard</h2><ul>${(w.others || []).map(o => `<li>${COPY[o.key].title}. <button class="plain" data-focus="${o.key}">Commencer par celle-ci</button></li>`).join('')}${w.dg.early.filter(e => e.key !== w.key).map(e => { const hint = w.dg.hints.includes(e); return `<li class="quiet">${EARLY[e.key]} : ${hint ? `${e.errors} coup${e.errors > 1 ? 's' : ''} à revoir sur ${e.n} cas, trop peu pour parler d'une habitude` : e.n < need(e.key) ? `${e.n} cas vu${e.n > 1 ? 's' : ''}, il en faut au moins ${need(e.key)}` : `rien de net sur ${e.n} cas, ni erreur ni point fort`}.${hint ? ` <button class="plain" data-focus="${e.key}">Travailler ${e.errors > 1 ? 'ces coups' : 'ce coup'}</button>` : ''}</li>`; }).join('') || (w.others?.length ? '' : '<li class="quiet">Rien en attente.</li>')}</ul></section>`;
   const modes = state.fmt !== 'expresso' || !FULL ? '' : `<div class="panels">${[[true, 'À trois'], [false, 'En tête-à-tête']].map(([t, name]) => { const xs = ds.filter(d => d.three === t), bad = xs.filter(d => d.leak), l = w.dg.leaks.find(l => l.key.endsWith('3') === t && !priced(l.key)); return `<section class="panel"><h2>${name}</h2><p>${nf(xs.length)} décisions jugées, ${bad.length} à revoir. Coût estimé : ${nf(bad.reduce((s, d) => s + d.cost, 0))} blindes.</p><p>${l ? `${COPY[l.key].title}.` : 'Aucune erreur assez fréquente pour être sûre.'}</p></section>`; }).join('')}</div>`;
   const foot = `${sat ? `<p class="quiet foot">${nf(sat)} mains de tournoi qualificatif ne sont pas jugées : seul un ticket s\'y gagne, les bons choix y sont différents.</p>` : ''}${demo ? demoNote() : ''}`, lock = lockedNote();
-  if (!w.key) { say(`<div class="wrap"><h1>${closed() ? 'Rien à signaler dans ce qui est ouvert' : 'Rien à corriger pour l\'instant'}</h1><p class="lead">${nf(ds.length)} décisions jugées.</p>${modes}<div class="panels">${good}${later}</div>${lock}${foot}</div>`); return; }
+  if (!w.key) { say(`<div class="wrap"><h1>${closed() ? 'Rien à signaler dans ce qui est ouvert' : 'Rien à corriger pour l\'instant'}</h1><p class="lead">${coverage()}</p>${modes}<div class="panels">${good}${later}</div>${lock}${foot}</div>`); return; }
   const dips = d => isDip(d, w.key), top = hands.find(h => h.id === ds.at(-1).id).cards[0], last = ds.slice(-DECK_MAX);
   say(`<div class="wrap"><h1>${w.title}</h1><p class="lead">${w.text}</p>
-    <div class="panels first"><figure class="panel">${deckHTML(ds, dips, w.since, face(top))}<figcaption><span id="over"></span><span id="rest">Tes ${last.length} dernières décisions. ${last.filter(dips).length} dépassent${w.key === 'riverCall' ? ' : les paiements perdus' : w.key === 'allinCall' ? ' : les tapis payés plus cher que tes chances' : ''}.${w.since && ds.at(-1).ts > w.since ? ' La carte noire marque le début du travail.' : ''}</span></figcaption></figure>
+    <div class="panels first"><figure class="panel">${deckHTML(ds, dips, w.since, face(top))}<figcaption><span id="over"></span><span id="rest">Tes ${last.length} dernières décisions. ${last.filter(dips).length} dépasse${last.filter(dips).length > 1 ? 'nt' : ''}${w.key === 'riverCall' ? ' : les paiements perdus' : w.key === 'allinCall' ? ' : les tapis payés plus cher que tes chances' : ''}.${w.since && ds.at(-1).ts > w.since ? ' La carte noire marque le début du travail.' : ''}</span></figcaption></figure>
       <div class="stack"><section class="panel dark"><h2>${w.down ? 'Et maintenant' : 'Pourquoi ça coûte'}</h2><p>${w.down ? 'Garde cette erreur encore un peu pour t\'assurer qu\'elle ne revient pas, ou passe à la suite. On continuera de la surveiller.' : w.c.why}</p>
-        ${w.m.cost > 0 && !w.since ? `<p>Coût estimé : <b>${nf(w.m.cost)} blindes</b> sur tes ${nf(n(state.fmt))} mains.</p>` : ''}${w.series.length ? `<p>Séries faites : ${w.series.map(s => `${s.good} sur ${SERIES}`).join(', ')}.</p>` : ''}
+        ${w.m.cost > 0 && (!w.since || w.proven) && !w.soft ? `<p>Coût estimé : <b>${nf(w.m.cost)} blindes</b> ${w.recent ? 'depuis le début du travail' : `sur tes ${nf(n(state.fmt))} mains`}.</p>` : ''}${w.series.length ? `<p>Séries faites : ${w.series.map(s => `${s.good} sur ${SERIES}`).join(', ')}.</p>` : ''}
         <div class="acts">${w.down ? '<button class="main" id="next">Passer à la suite</button><a class="btn" href="#/serie">Refaire une série</a>' : `<a class="btn main" href="#/serie">M'entraîner, ${SERIES} coups</a><a class="btn" href="#/coups">Revoir mes coups</a>`}</div></section>${good}</div></div>
-    ${modes}<div class="panels one">${later}</div>${lock}${foot}</div>`);
+    ${modes}<div class="panels one">${later}</div><p class="quiet foot">${coverage()}</p>${lock}${foot}</div>`);
   bindDeck(app, h => { app.querySelector('#over').textContent = h ? h + '. Clique pour revoir le coup.' : ''; app.querySelector('#rest').hidden = !!h; });
 }
 const EARLY = { openLoose: 'Tes ouvertures', openTight: 'Les mains à ouvrir', limp: 'Tes entrées de coup', ...Object.fromEntries(['mtt', 'ko'].flatMap(p => [[p + 'Fold', 'Les mains à attaquer'], [p + 'Loose', 'Tes attaques'], [p + 'CallTight', 'Les tapis à payer'], [p + 'CallLoose', 'Tes paiements de tapis'], [p + 'DefTight', 'La défense de tes blindes'], [p + 'DefLoose', 'Tes entrées en petite blinde']])), coldLoose: 'Tes entrées face à une relance', threebetLoose: 'Ce que tu gardes face à une sur-relance', bbFold: 'La défense de grosse blinde', threebetFold: 'Les sur-relances', riverCall: 'Les paiements à la river', allinCall: 'Les tapis payés au flop et au turn', ...Object.fromEntries([['', 'en tête-à-tête'], ['3', 'à trois']].flatMap(([k, w]) => [['shortFold', 'Les mains à attaquer'], ['jamLoose', 'Tes attaques'], ['callTight', 'Les tapis à payer'], ['callLoose', 'Tes paiements de tapis'], ['defTight', 'La défense face aux relances'], ['defLoose', 'Tes entrées en petite blinde'], ['isoTight', 'Les simples calls à attaquer'], ['isoLoose', 'Tes attaques contre un simple call']].map(([q, t]) => [q + k, `${t} ${w}`]))) };
@@ -219,7 +228,7 @@ function handsView() {
   if (!hands.length) return importView(true);
   const { key } = current(), mine = hands.filter(h => fmtOf(h) === state.fmt), has = f => filterHands(mine, f).length > 0;
   if (!mine.length) { say('<div class="wrap"><h1>Mes coups</h1><p class="lead">Aucune main dans ce format.</p><div class="acts"><a class="btn main" href="#/import">Ajouter des parties</a></div></div>'); return; }
-  const kinds = [...(key ? [['leak', 'Mon erreur en cours']] : []), ...Object.entries(HAND_FILTERS).filter(([f]) => has(f))];
+  const kinds = [...(key ? [['leak', work().soft ? 'Mes coups à revoir' : 'Mon erreur en cours']] : []), ...Object.entries(HAND_FILTERS).filter(([f]) => has(f))];
   if (!kinds.some(([f]) => f === listing)) listing = kinds[0]?.[0] || 'all';
   const tabs = `<div class="tabs">${seg('Mains affichées', 'list', kinds, listing)}</div>`;
   if (listing !== 'leak') {
@@ -230,7 +239,7 @@ function handsView() {
     return;
   }
   const list = ds.filter(d => isDip(d, key)).reverse(), max = 60;
-  say(`<div class="wrap"><h1>${COPY[key].title}</h1><p class="lead">${list.length} coups, du plus récent au plus ancien.${key === 'allinCall' ? ' Tu y as payé plus cher que tes chances. Tu ne voyais pas les cartes de l\'autre : un seul coup ne veut pas dire que tu as mal joué.' : key === 'riverCall' ? ` Perdre l'un d'eux ne veut pas dire que tu as mal joué.${list.some(d => d.rake) && !list.some(d => d.rakeless) ? ' Le prix à payer tient compte du rake.' : ''}` : ''}</p>${tabs}
+  say(`<div class="wrap"><h1>${work().name}</h1><p class="lead">${list.length > 1 ? `${list.length} coups, du plus récent au plus ancien.` : 'Un seul coup.'}${key === 'allinCall' ? ' Tu y as payé plus cher que tes chances. Tu ne voyais pas les cartes de l\'autre : un seul coup ne veut pas dire que tu as mal joué.' : key === 'riverCall' ? ` Perdre l'un d'eux ne veut pas dire que tu as mal joué.${list.some(d => d.rake) && !list.some(d => d.rakeless) ? ' Le prix à payer tient compte du rake.' : ''}` : ''}</p>${tabs}
     <ul class="panel rows">${list.slice(0, max).map(d => { const h = hands.find(x => x.id === d.id); return `<li><button data-hand="${d.id}"><span>${cards(h.cards)}</span><span>${POS_NAME[d.pos] || d.pos}${d.three === undefined ? '' : d.three ? ', à trois' : ', en tête-à-tête'}${d.chartPos && (d.three !== undefined || isMtt()) ? ` à ${parseInt(d.chartPos)} blindes` : ''}${d.vs ? `, face à ${d.vs}` : ''}${d.cost ? `, coût estimé : ${nf(d.cost)} blinde${d.cost >= 2 ? 's' : ''} en moyenne` : ''}${d.price ? `, il fallait gagner ${pct(d.price)} du temps${d.sure ? `, tu avais ${pct(d.won)} de chances` : ''}` : ''}</span><span>${day(d.ts)}</span></button></li>`; }).join('')}</ul>
     ${list.length > max ? `<p class="quiet" style="margin-top:1rem">Les ${max} plus récents sont affichés.</p>` : ''}</div>`);
 }
@@ -270,7 +279,8 @@ function drawReplay() {
 function startSeries() {
   const { key } = current();
   if (!key || !ds.length) { location.hash = '#/'; return; }
-  if (cur.focus?.key !== key) { cur.focus = { key, since: lastTs(), at: Date.now() }; save(); }
+  // Erreur prouvée depuis le début du travail : le suivi repart d'ici, avec un vrai point de départ.
+  if (cur.focus?.key !== key || work().proven) { cur.focus = { key, since: lastTs(), at: Date.now() }; save(); }
   run = { key, results: [], asked: new Set(), said: { play: 0, fold: 0 } }; ask();
 }
 function ask() {
@@ -359,9 +369,10 @@ async function ingest(texts) {
   }
   await store.saveHands([...add.values()]); touch(); await refresh();
   // On ouvre le premier format importé où il y a une erreur à travailler, sinon le premier qui a des mains.
-  if (add.size && !current().key) {
-    const has = Object.keys(FORMATS).filter(k => [...add.values()].some(h => fmtOf(h) === k)), f = has.find(k => diagnose(analyzeAll(hands.filter(h => fmtOf(h) === k)), state.by[k].done, k).leaks.length) || (!ds.length && has[0]);
-    if (f) pickFormat(f);
+  const now = current();
+  if (add.size && !cur.focus && !now.dg.leaks.length) {
+    const has = Object.keys(FORMATS).filter(k => [...add.values()].some(h => fmtOf(h) === k)), seen = k => diagnose(analyzeAll(hands.filter(h => fmtOf(h) === k)), state.by[k].done, k), f = has.find(k => seen(k).leaks.length) || (!now.key && has.find(k => seen(k).hints.length)) || (!ds.length && has[0]);
+    if (f) { pickFormat(f); await save(false); } // sinon un rechargement ramène à l'ancien format
   }
   const again = [...add.keys()].filter(id => old.has(id)).length, parts = [`${nf(add.size - again)} mains ajoutées.`];
   if (again) parts.push(`${nf(again)} relues avec le rake.`);

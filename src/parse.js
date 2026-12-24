@@ -7,7 +7,8 @@ const round = n => Math.round(n * 100) / 100;
 
 export function parseFile(text) {
   const blocks = text.replace(/^\uFEFF/, '').replace(/\r/g, '')
-    .split(/^(?=Winamax Poker - |Unibet Hand #|Game #\d+:)/m).filter(b => /^(Winamax|Unibet|Game) /.test(b));
+    .split(/^(?=Winamax Poker - |Unibet Hand #|Game #\d+:)/m).filter(b => /^(Winamax|Unibet|Game) /.test(b))
+    .filter(b => !/^Winamax Poker - Tournament summary/i.test(b)); // résumé de tournoi : aucune main dedans
   const hands = [], skipped = { format: 0, unreadable: 0 };
   for (const b of blocks) {
     try {
